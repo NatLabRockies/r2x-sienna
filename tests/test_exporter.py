@@ -1055,6 +1055,58 @@ def test_export_assigns_inflow_scaling_factor_multiplier(tmp_path):
     assert all(json.loads(row[1]) == expected for row in scaling_rows)
 
 
+def test_export_normalizes_mixed_time_series_resolutions(tmp_path):
+    import sqlite3
+
+    system = System(name="mixed-resolutions")
+    for index, resolution in enumerate((timedelta(hours=1), timedelta(hours=1), timedelta(minutes=15))):
+        reservoir = HydroReservoir.example().model_copy(update={"name": f"reservoir-{index}"})
+        system.add_component(reservoir)
+        system.add_time_series(
+            SingleTimeSeries.from_array(
+                data=[float(index)] * 4,
+                name="inflow",
+                resolution=resolution,
+                initial_timestamp=datetime(2029, 1, 1),
+            ),
+            reservoir,
+        )
+    connection = system._time_series_mgr._metadata_store._con
+    connection.execute(
+        "UPDATE time_series_associations SET resolution = 'P0DT3600.000S' WHERE owner_uuid = ?",
+        (str(next(iter(system.get_components(HydroReservoir))).uuid),),
+    )
+    connection.commit()
+
+    output = tmp_path / "system.json"
+    SiennaExporter.from_context(
+        PluginContext(config=SiennaConfig(output_path=str(output)), system=system)
+    ).run()
+
+    with h5py.File(tmp_path / "system_time_series_storage.h5", "r") as h5_file:
+        metadata = h5_file["time_series_metadata"][:].tobytes()
+        with sqlite3.connect(":memory:") as exported:
+            exported.deserialize(metadata)
+            rows = exported.execute(
+                "SELECT resolution, COUNT(*) FROM time_series_associations GROUP BY resolution ORDER BY resolution"
+            ).fetchall()
+            series_ids = [
+                row[0] for row in exported.execute("SELECT time_series_uuid FROM time_series_associations")
+            ]
+        assert rows == [("P0DT3600.000S", 2), ("P0DT900.000S", 1)]
+        assert sorted(float(h5_file["time_series"][series_id]["data"][0]) for series_id in series_ids) == [
+            0.0,
+            1.0,
+            2.0,
+        ]
+    assert (
+        connection.execute(
+            "SELECT COUNT(*) FROM time_series_associations WHERE resolution = 'P0DT1H'"
+        ).fetchone()[0]
+        == 1
+    )
+
+
 def test_export_preserves_missing_time_series_scaling_factor(infrasys_test_system, tmp_path):
     """Test that export does not assign a scaling function to raw load time series."""
     load = next(iter(infrasys_test_system.get_components(PowerLoad)))
@@ -1353,7 +1405,7 @@ def test_normalize_time_series_metadata_raises_on_upgrade_error(simple_test_syst
 
     import r2x_sienna.upgrader.data_upgrader as du
 
-    monkeypatch.setattr(du, "_upgrade_h5_time_series_metadata", lambda _path: Err("bad metadata"))
+    monkeypatch.setattr(du, "_upgrade_h5_time_series_metadata", lambda _path, **_kwargs: Err("bad metadata"))
     with pytest.raises(RuntimeError, match="bad metadata"):
         exporter._normalize_time_series_metadata(tmp_path / "dummy.h5")
 

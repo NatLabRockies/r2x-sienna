@@ -1,13 +1,117 @@
 import json
 import sqlite3
 
+import pytest
 from infrasys.time_series_metadata_store import create_associations_table
 
 from r2x_sienna.upgrader.data_upgrader import (
+    _normalize_metadata_resolutions,
+    _normalize_resolution,
     _reconcile_metadata_uuid_references,
     _repair_deterministic_metadata_periods,
     migrate_metadata,
 )
+
+
+@pytest.mark.parametrize(
+    ("resolution", "expected"),
+    [
+        ("PT1H30M", "P0DT5400.000S"),
+        ("P1DT2H3M4.005000S", "P0DT93784.005S"),
+        ("P2W", "P0DT1209600.000S"),
+        ("P0DT1.001S", "P0DT1.001S"),
+        ("P13M", "P13M"),
+    ],
+)
+def test_normalize_resolution(resolution, expected):
+    assert _normalize_resolution(resolution) == expected
+
+
+@pytest.mark.parametrize("resolution", ["PT1.0001S", "P0DT1.0001S"])
+def test_normalize_resolution_rejects_fractional_milliseconds(resolution):
+    with pytest.raises(ValueError, match="Fractional milliseconds"):
+        _normalize_resolution(resolution)
+
+
+@pytest.mark.parametrize("resolution", ["P1DT", "P0DT"])
+def test_normalize_resolution_rejects_empty_time_section(resolution):
+    with pytest.raises(ValueError, match="Invalid resolution"):
+        _normalize_resolution(resolution)
+
+
+def test_normalize_metadata_resolutions_preserves_calendar_periods_and_updates_blobs():
+    con = sqlite3.connect(":memory:")
+    con.execute(
+        "CREATE TABLE time_series_associations "
+        "(owner_uuid TEXT, name TEXT, time_series_type TEXT, features TEXT, resolution TEXT)"
+    )
+    con.execute("CREATE TABLE time_series_metadata (metadata_uuid TEXT, metadata BLOB)")
+    con.executemany(
+        "INSERT INTO time_series_associations VALUES (?, 'inflow', 'SingleTimeSeries', '[]', ?)",
+        [
+            (str(index), resolution)
+            for index, resolution in enumerate(
+                ("P0DT1H", "P0DT3600.000S", "P0DT15M", "P1M", "P13M", "PT1H", "PT1H30M", "P0DT1.001S", None)
+            )
+        ],
+    )
+    con.execute(
+        "INSERT INTO time_series_metadata VALUES (?, ?)",
+        ("one", json.dumps({"resolution": "P0DT1H", "name": "inflow"}).encode()),
+    )
+    con.execute(
+        "INSERT INTO time_series_metadata VALUES (?, ?)",
+        ("two", json.dumps({"resolution": {"type": "Millisecond", "value": 3600000}})),
+    )
+    con.execute(
+        "INSERT INTO time_series_metadata VALUES (?, ?)",
+        ("calendar", json.dumps({"resolution": "P13M"}).encode()),
+    )
+    con.execute("INSERT INTO time_series_metadata VALUES ('corrupt', '{not json')")
+
+    assert _normalize_metadata_resolutions(con) == 5
+    assert con.execute("SELECT resolution FROM time_series_associations ORDER BY rowid").fetchall() == [
+        ("P0DT3600.000S",),
+        ("P0DT3600.000S",),
+        ("P0DT900.000S",),
+        ("P1M",),
+        ("P13M",),
+        ("P0DT3600.000S",),
+        ("P0DT5400.000S",),
+        ("P0DT1.001S",),
+        (None,),
+    ]
+    blobs = dict(con.execute("SELECT metadata_uuid, metadata FROM time_series_metadata"))
+    assert isinstance(blobs["one"], bytes)
+    assert json.loads(blobs["one"]) == {"resolution": "P0DT3600.000S", "name": "inflow"}
+    assert json.loads(blobs["two"]) == {"resolution": {"type": "Millisecond", "value": 3600000}}
+    assert json.loads(blobs["calendar"]) == {"resolution": "P13M"}
+    assert blobs["corrupt"] == "{not json"
+    assert _normalize_metadata_resolutions(con) == 0
+
+
+def test_normalize_metadata_resolutions_rejects_invalid_duration():
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE time_series_associations (resolution TEXT)")
+    con.execute("INSERT INTO time_series_associations VALUES ('not-a-duration')")
+
+    with pytest.raises(ValueError, match="not-a-duration"):
+        _normalize_metadata_resolutions(con)
+
+
+def test_normalize_metadata_resolutions_rejects_colliding_associations():
+    con = sqlite3.connect(":memory:")
+    con.execute(
+        "CREATE TABLE time_series_associations "
+        "(owner_uuid TEXT, name TEXT, time_series_type TEXT, features TEXT, resolution TEXT)"
+    )
+    con.executemany(
+        "INSERT INTO time_series_associations VALUES (?, ?, 'SingleTimeSeries', '[]', ?)",
+        [("owner", "inflow", "P0DT1H"), ("owner", "inflow", "P0DT3600.000S")],
+    )
+
+    with pytest.raises(ValueError, match="equivalent association already exists"):
+        _normalize_metadata_resolutions(con)
 
 
 def test_migrate_metadata_from_legacy_ms_schema():

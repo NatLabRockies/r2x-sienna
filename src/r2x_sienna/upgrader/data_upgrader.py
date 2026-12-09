@@ -2,7 +2,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 from uuid import uuid4
@@ -570,6 +570,104 @@ def _normalize_metadata_timestamps(conn: "sqlite3.Connection") -> int:
     return updated
 
 
+def _normalize_resolution(value: str) -> str:
+    """Format fixed-length durations as InfrastructureSystems milliseconds."""
+    from infrasys.utils.time_utils import from_iso_8601
+
+    week_match = re.fullmatch(r"P(\d+)W", value)
+    duration_match = re.fullmatch(
+        r"P(?:(?P<days>\d+)D)?"
+        r"(?:T(?:(?P<hours>\d+)H)?(?:(?P<minutes>\d+)M)?"
+        r"(?:(?P<seconds>\d+(?:\.\d+)?)S)?)?",
+        value,
+    )
+    if week_match:
+        period = timedelta(weeks=int(week_match.group(1)))
+    elif duration_match and any(duration_match.groupdict().values()):
+        if value.endswith("T"):
+            raise ValueError(f"Invalid resolution: {value!r}")
+        components = duration_match.groupdict()
+        seconds, _, fraction = (components["seconds"] or "0").partition(".")
+        fraction = fraction.rstrip("0")
+        if len(fraction) > 3:
+            raise ValueError(f"Fractional milliseconds are not supported: {value!r}")
+        period = timedelta(
+            days=int(components["days"] or 0),
+            hours=int(components["hours"] or 0),
+            minutes=int(components["minutes"] or 0),
+            seconds=int(seconds),
+            milliseconds=int(fraction.ljust(3, "0")) if fraction else 0,
+        )
+    else:
+        period = from_iso_8601(value)
+        if not isinstance(period, timedelta):
+            return value
+
+    seconds, remainder = divmod(period, timedelta(seconds=1))
+    milliseconds = remainder // timedelta(milliseconds=1)
+    return f"P0DT{seconds}.{milliseconds:03d}S"
+
+
+def _normalize_metadata_resolutions(conn: "sqlite3.Connection") -> int:
+    """Use the period encoding used by InfrastructureSystems for resolution lookups."""
+
+    cursor = conn.cursor()
+    resolutions = cursor.execute(
+        "SELECT DISTINCT resolution FROM time_series_associations WHERE resolution IS NOT NULL"
+    ).fetchall()
+    updated = 0
+    for (resolution,) in resolutions:
+        normalized = _normalize_resolution(resolution)
+        if normalized != resolution:
+            collision = cursor.execute(
+                """
+                SELECT source.owner_uuid, source.name
+                FROM time_series_associations AS source
+                JOIN time_series_associations AS target
+                  ON source.owner_uuid = target.owner_uuid
+                 AND source.time_series_type = target.time_series_type
+                 AND source.name = target.name
+                 AND source.features = target.features
+                WHERE source.resolution = ? AND target.resolution = ?
+                LIMIT 1
+                """,
+                (resolution, normalized),
+            ).fetchone()
+            if collision:
+                raise ValueError(
+                    f"Cannot normalize time-series resolution for owner {collision[0]} "
+                    f"and series {collision[1]!r}: an equivalent association already exists"
+                )
+            updated += cursor.execute(
+                "UPDATE time_series_associations SET resolution = ? WHERE resolution = ?",
+                (normalized, resolution),
+            ).rowcount
+
+    columns = {row[1] for row in cursor.execute("PRAGMA table_info(time_series_metadata)")}
+    if {"metadata_uuid", "metadata"}.issubset(columns):
+        rows = cursor.execute("SELECT metadata_uuid, metadata FROM time_series_metadata").fetchall()
+        for metadata_uuid, raw_metadata in rows:
+            try:
+                metadata = json.loads(raw_metadata)
+            except (TypeError, UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if not isinstance(metadata, dict):
+                continue
+            resolution = metadata.get("resolution")
+            if isinstance(resolution, str):
+                normalized = _normalize_resolution(resolution)
+                if normalized != resolution:
+                    metadata["resolution"] = normalized
+                    text = json.dumps(metadata, separators=(",", ":"))
+                    serialized = text.encode() if isinstance(raw_metadata, bytes) else text
+                    cursor.execute(
+                        "UPDATE time_series_metadata SET metadata = ? WHERE metadata_uuid = ?",
+                        (serialized, metadata_uuid),
+                    )
+                    updated += 1
+    return updated
+
+
 def _repair_deterministic_metadata_periods(conn: "sqlite3.Connection") -> int:
     """Normalize deterministic metadata for InfrastructureSystems.jl."""
     cursor = conn.cursor()
@@ -813,7 +911,9 @@ def _duration_to_milliseconds(value: Any) -> float:
         return 0.0
 
 
-def _upgrade_h5_time_series_metadata(h5_path: Path) -> Result[bool, str]:
+def _upgrade_h5_time_series_metadata(
+    h5_path: Path, *, normalize_resolutions: bool = False
+) -> Result[bool, str]:
     """Upgrade embedded SQLite metadata in a Sienna HDF5 time series file."""
     import sqlite3
     import tempfile
@@ -839,7 +939,11 @@ def _upgrade_h5_time_series_metadata(h5_path: Path) -> Result[bool, str]:
             repaired = _repair_deterministic_metadata_periods(conn)
             removed = _reconcile_metadata_uuid_references(conn)
             normalized = _normalize_metadata_timestamps(conn)
-            changed = migrated or removed > 0 or normalized > 0 or repaired > 0
+            resolutions = _normalize_metadata_resolutions(conn) if normalize_resolutions else 0
+            if resolutions:
+                logger.debug("Normalized {} time series resolution entries", resolutions)
+            conn.commit()
+            changed = migrated or removed > 0 or normalized > 0 or repaired > 0 or resolutions > 0
         finally:
             conn.close()
 
@@ -849,7 +953,7 @@ def _upgrade_h5_time_series_metadata(h5_path: Path) -> Result[bool, str]:
         with h5py.File(h5_path, "a") as h5f:
             del h5f[H5_METADATA_KEY]
             h5f.create_dataset(H5_METADATA_KEY, data=np.frombuffer(tmp_path.read_bytes(), dtype=np.uint8))
-        logger.info("Upgraded legacy time series metadata schema in {}", h5_path)
+        logger.info("Upgraded or normalized time series metadata in {}", h5_path)
         return Ok(True)
     except Exception as e:  # noqa: BLE001
         return Err(f"Failed to upgrade time series metadata in {h5_path}: {e}")
