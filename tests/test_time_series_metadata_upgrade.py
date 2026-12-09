@@ -33,6 +33,12 @@ def test_normalize_resolution_rejects_fractional_milliseconds(resolution):
         _normalize_resolution(resolution)
 
 
+@pytest.mark.parametrize("resolution", ["P1DT", "P0DT"])
+def test_normalize_resolution_rejects_empty_time_section(resolution):
+    with pytest.raises(ValueError, match="Invalid resolution"):
+        _normalize_resolution(resolution)
+
+
 def test_normalize_metadata_resolutions_preserves_calendar_periods_and_updates_blobs():
     con = sqlite3.connect(":memory:")
     con.execute(

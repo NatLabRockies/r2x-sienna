@@ -584,6 +584,8 @@ def _normalize_resolution(value: str) -> str:
     if week_match:
         period = timedelta(weeks=int(week_match.group(1)))
     elif duration_match and any(duration_match.groupdict().values()):
+        if value.endswith("T"):
+            raise ValueError(f"Invalid resolution: {value!r}")
         components = duration_match.groupdict()
         seconds, _, fraction = (components["seconds"] or "0").partition(".")
         fraction = fraction.rstrip("0")
