@@ -570,17 +570,44 @@ def _normalize_metadata_timestamps(conn: "sqlite3.Connection") -> int:
     return updated
 
 
-def _normalize_metadata_resolutions(conn: "sqlite3.Connection") -> int:
-    """Use the period encoding used by InfrastructureSystems for resolution lookups."""
-    from infrasys.utils.time_utils import from_iso_8601, to_iso_8601
+def _normalize_resolution(value: str) -> str:
+    """Format fixed-length durations as InfrastructureSystems milliseconds."""
+    from infrasys.utils.time_utils import from_iso_8601
 
-    def normalize(value: str) -> str:
-        # Julia stores fixed-length periods as milliseconds and keeps calendar periods as-is.
+    week_match = re.fullmatch(r"P(\d+)W", value)
+    duration_match = re.fullmatch(
+        r"P(?:(?P<days>\d+)D)?"
+        r"(?:T(?:(?P<hours>\d+)H)?(?:(?P<minutes>\d+)M)?"
+        r"(?:(?P<seconds>\d+(?:\.\d+)?)S)?)?",
+        value,
+    )
+    if week_match:
+        period = timedelta(weeks=int(week_match.group(1)))
+    elif duration_match and any(duration_match.groupdict().values()):
+        components = duration_match.groupdict()
+        seconds, _, fraction = (components["seconds"] or "0").partition(".")
+        fraction = fraction.rstrip("0")
+        if len(fraction) > 3:
+            raise ValueError(f"Fractional milliseconds are not supported: {value!r}")
+        period = timedelta(
+            days=int(components["days"] or 0),
+            hours=int(components["hours"] or 0),
+            minutes=int(components["minutes"] or 0),
+            seconds=int(seconds),
+            milliseconds=int(fraction.ljust(3, "0")) if fraction else 0,
+        )
+    else:
         period = from_iso_8601(value)
         if not isinstance(period, timedelta):
-            return to_iso_8601(period)
-        milliseconds = (period.days * 86400 + period.seconds) * 1000 + period.microseconds // 1000
-        return f"P0DT{milliseconds // 1000}.{milliseconds % 1000:03d}S"
+            return value
+
+    seconds, remainder = divmod(period, timedelta(seconds=1))
+    milliseconds = remainder // timedelta(milliseconds=1)
+    return f"P0DT{seconds}.{milliseconds:03d}S"
+
+
+def _normalize_metadata_resolutions(conn: "sqlite3.Connection") -> int:
+    """Use the period encoding used by InfrastructureSystems for resolution lookups."""
 
     cursor = conn.cursor()
     resolutions = cursor.execute(
@@ -588,7 +615,7 @@ def _normalize_metadata_resolutions(conn: "sqlite3.Connection") -> int:
     ).fetchall()
     updated = 0
     for (resolution,) in resolutions:
-        normalized = normalize(resolution)
+        normalized = _normalize_resolution(resolution)
         if normalized != resolution:
             collision = cursor.execute(
                 """
@@ -618,10 +645,15 @@ def _normalize_metadata_resolutions(conn: "sqlite3.Connection") -> int:
     if {"metadata_uuid", "metadata"}.issubset(columns):
         rows = cursor.execute("SELECT metadata_uuid, metadata FROM time_series_metadata").fetchall()
         for metadata_uuid, raw_metadata in rows:
-            metadata = json.loads(raw_metadata)
+            try:
+                metadata = json.loads(raw_metadata)
+            except (TypeError, UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if not isinstance(metadata, dict):
+                continue
             resolution = metadata.get("resolution")
             if isinstance(resolution, str):
-                normalized = normalize(resolution)
+                normalized = _normalize_resolution(resolution)
                 if normalized != resolution:
                     metadata["resolution"] = normalized
                     text = json.dumps(metadata, separators=(",", ":"))
