@@ -611,7 +611,7 @@ class SiennaExporter(Plugin[SiennaExporterConfig]):
         """Run metadata schema/reference normalization on embedded SQLite metadata."""
         from r2x_sienna.upgrader.data_upgrader import _upgrade_h5_time_series_metadata
 
-        result = _upgrade_h5_time_series_metadata(h5_path)
+        result = _upgrade_h5_time_series_metadata(h5_path, normalize_resolutions=True)
         if result.is_err():
             msg = str(result.err())
             raise RuntimeError(msg)

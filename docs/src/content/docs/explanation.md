@@ -44,6 +44,20 @@ fields, restores supplemental attributes and connects HDF5 storage metadata.
 The [exporter](https://github.com/NatLabRockies/r2x-sienna/blob/main/src/r2x_sienna/exporter.py) serializes supported components and attributes,
 then patches storage metadata needed by InfrastructureSystems.jl.
 
+Previously, exported metadata could contain different strings for the same
+resolution: inherited Sienna series could use `P0DT3600.000S`, while series
+added through Infrasys, including during zonal-to-nodal processing, could use
+`P0DT1H`. Both mean one hour, and an input system could already contain both
+formats. The exporter preserved those strings. InfrastructureSystems grouped
+the raw strings separately in its time-series summary, then displayed both as
+`1 hour`, producing seemingly repeated rows for different components.
+
+The exporter now normalizes fixed-length resolution strings to
+InfrastructureSystems' millisecond-based format in the exported metadata, so
+equivalent durations group together and match resolution-filtered lookups. This
+does not change time-series values or normalize existing exports; the source
+system's metadata is not changed by this normalization.
+
 ```mermaid
 flowchart TB
   C["Component UUIDs and model types"] --> J["Native PSY JSON"]
