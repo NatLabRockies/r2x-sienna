@@ -39,6 +39,71 @@ from r2x_sienna.models import (
     Transformer3W,
 )
 from r2x_sienna.serialization import serialize_component_to_psy, serialize_value
+from r2x_sienna.units import ActivePower, ApparentPower
+
+
+@pytest.mark.parametrize(
+    ("power_unit", "power_value", "base_unit", "base_value"),
+    [
+        ("MW", 20.0, "MVA", 40.0),
+        ("kW", 20_000.0, "kVA", 40_000.0),
+        ("kW", 20_000.0, "VA", 40_000_000.0),
+    ],
+)
+def test_power_load_serialization_uses_device_base(tmp_path, power_unit, power_value, base_unit, base_value):
+    load = PowerLoad(
+        name="load",
+        bus=ACBus.example(),
+        active_power=ActivePower(power_value, power_unit),
+        reactive_power=10.0,
+        max_active_power=ActivePower(power_value * 1.5, power_unit),
+        max_reactive_power=ActivePower(12.0, "MW"),
+        base_power=ApparentPower(base_value, base_unit),
+    )
+
+    system = System(name="load", auto_add_composed_components=True)
+    system.add_component(load)
+    system.add_time_series(
+        SingleTimeSeries.from_array(
+            data=[0.25, 0.5],
+            name="max_active_power",
+            initial_timestamp=datetime(2023, 1, 1, tzinfo=UTC),
+            resolution=timedelta(hours=1),
+        ),
+        load,
+    )
+    exporter_mod.set_time_series_scaling_factor_multiplier(
+        system, load, "max_active_power", "get_max_active_power"
+    )
+    output = tmp_path / "load.json"
+    exporter = SiennaExporter.from_context(
+        PluginContext(config=SiennaConfig(output_path=str(output)), system=system)
+    )
+
+    assert exporter.on_export().is_ok()
+    components = json.loads(output.read_text())["data"]["components"]
+    data = next(item for item in components if item.get("name") == "load")
+
+    assert data["active_power"] == pytest.approx(0.5)
+    assert data["reactive_power"] == pytest.approx(0.25)
+    assert data["max_active_power"] == pytest.approx(0.75)
+    assert data["max_reactive_power"] == pytest.approx(0.3)
+    assert data["base_power"] == pytest.approx(40.0)
+
+    parser = SiennaParser.from_context(
+        PluginContext(
+            config=SiennaConfig(json_path=str(output), model_year=2023), store=DataStore(path=tmp_path)
+        )
+    )
+    restored = parser.run().system.get_component(PowerLoad, "load")
+    assert restored.active_power.to("MW").magnitude == pytest.approx(20.0)
+    assert restored.base_power.to("MVA").magnitude == pytest.approx(40.0)
+    assert restored.reactive_power == pytest.approx(10.0)
+    assert restored.max_active_power.to("MW").magnitude == pytest.approx(30.0)
+    assert restored.max_reactive_power.to("MW").magnitude == pytest.approx(12.0)
+    assert parser.system.get_time_series(restored, "max_active_power").data.tolist() == pytest.approx(
+        [0.25, 0.5]
+    )
 
 
 def test_storage_cost_omits_null_variable_curves():

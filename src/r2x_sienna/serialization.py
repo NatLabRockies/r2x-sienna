@@ -9,7 +9,16 @@ from infrasys.value_curves import InputOutputCurve
 from pint import Quantity
 from r2x_core import HasUnits
 
-from r2x_sienna.models import Arc, Complex, FromTo_ToFrom, InputOutput, MinMax, StartUpStages, UpDown
+from r2x_sienna.models import (
+    Arc,
+    Complex,
+    FromTo_ToFrom,
+    InputOutput,
+    MinMax,
+    PowerLoad,
+    StartUpStages,
+    UpDown,
+)
 from r2x_sienna.models.branch import (
     Line,
     MonitoredLine,
@@ -238,6 +247,11 @@ def _serialize_parametric_object(obj: InfraSysBaseModel) -> dict[str, Any]:
 
 def _serialize_field_value(component: Component, field: str) -> Any:
     value = getattr(component, field)
+    if isinstance(component, PowerLoad) and isinstance(value, Quantity):
+        if field == "base_power":
+            value = value.to("MVA")
+        elif field in ("active_power", "reactive_power", "max_active_power", "max_reactive_power"):
+            value = value.to("MW")
     return serialize_value(value, field)
 
 

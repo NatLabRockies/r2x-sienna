@@ -331,6 +331,20 @@ class SiennaExporter(Plugin[SiennaExporterConfig]):
                     len(assumed),
                     "; ".join(assumed[:20]) + ("; ..." if len(assumed) > 20 else ""),
                 )
+            for item in components:
+                if item.get("__metadata__", {}).get("type") == "PowerLoad":
+                    base_power = item.get("base_power")
+                    if (
+                        not isinstance(base_power, int | float)
+                        or not math.isfinite(base_power)
+                        or base_power <= 0
+                    ):
+                        raise ValueError(
+                            f"PowerLoad {item.get('name')!r} has invalid base power {base_power!r}"
+                        )
+                    for field in ("active_power", "reactive_power", "max_active_power", "max_reactive_power"):
+                        if item.get(field) is not None:
+                            item[field] /= base_power
             incomplete = [
                 f"{item['__metadata__']['type']} '{item.get('name', '<unnamed>')}' ({', '.join(fields)})"
                 for item in components

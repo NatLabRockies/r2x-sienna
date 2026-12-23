@@ -1,6 +1,7 @@
 import atexit
 import copy
 import json
+import math
 import shutil
 import sqlite3
 import tempfile
@@ -36,7 +37,9 @@ from rust_ok import Err, Ok, Result
 
 from r2x_sienna.models.enums import ReserveDirection, ReserveType
 from r2x_sienna.models.generators import HydroDispatch, HydroReservoir
+from r2x_sienna.models.load import PowerLoad
 from r2x_sienna.models.services import VariableReserve
+from r2x_sienna.units import ApparentPower
 
 from .plugin_config import SiennaConfig
 from .upgrader.data_upgrader import run_sienna_upgrades
@@ -451,6 +454,16 @@ class SiennaParser(Plugin[SiennaConfig]):
             for field_name, value in values.items()
             if field_name in component_type.model_fields and value is not None
         }
+        if component_type is PowerLoad:
+            base_power = valid_values.get("base_power", self.system.base_power)
+            if hasattr(base_power, "to"):
+                base_power = base_power.to("MVA").magnitude
+            if not isinstance(base_power, int | float) or not math.isfinite(base_power) or base_power <= 0:
+                raise ValueError(f"PowerLoad {component_name!r} has invalid base power {base_power!r}")
+            valid_values["base_power"] = ApparentPower(base_power, "MVA")
+            for field in ("active_power", "reactive_power", "max_active_power", "max_reactive_power"):
+                if isinstance(valid_values.get(field), int | float):
+                    valid_values[field] *= base_power
         if not self.skip_validation and issubclass(component_type, HasUnits):
             for field_name, spec in component_type.unit_specs.items():
                 value = valid_values.get(field_name)
