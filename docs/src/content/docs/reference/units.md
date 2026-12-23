@@ -6,6 +6,12 @@ title: "Units Reference"
 
 `r2x-sienna` unit types are defined in `r2x_sienna.units` and built on the shared `pint` registry (`ureg`).
 
+`PowerLoad` active and reactive power fields are represented in physical power
+units in Python. PowerSystems JSON stores those fields on the load's device
+base: the parser multiplies raw per-unit values by `base_power` and the exporter
+divides physical values by it. A missing load base uses the configured system
+base. Time-series scaling multipliers are separate from these scalar values.
+
 ## Available Quantity Types
 
 - `Distance` (base unit: `meter`)
