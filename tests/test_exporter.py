@@ -42,15 +42,23 @@ from r2x_sienna.serialization import serialize_component_to_psy, serialize_value
 from r2x_sienna.units import ActivePower, ApparentPower
 
 
-def test_power_load_serialization_uses_device_base(tmp_path):
+@pytest.mark.parametrize(
+    ("power_unit", "power_value", "base_unit", "base_value"),
+    [
+        ("MW", 20.0, "MVA", 40.0),
+        ("kW", 20_000.0, "kVA", 40_000.0),
+        ("kW", 20_000.0, "VA", 40_000_000.0),
+    ],
+)
+def test_power_load_serialization_uses_device_base(tmp_path, power_unit, power_value, base_unit, base_value):
     load = PowerLoad(
         name="load",
         bus=ACBus.example(),
-        active_power=ActivePower(20.0, "MW"),
+        active_power=ActivePower(power_value, power_unit),
         reactive_power=10.0,
-        max_active_power=ActivePower(30.0, "MW"),
+        max_active_power=ActivePower(power_value * 1.5, power_unit),
         max_reactive_power=ActivePower(12.0, "MW"),
-        base_power=ApparentPower(40.0, "MVA"),
+        base_power=ApparentPower(base_value, base_unit),
     )
 
     system = System(name="load", auto_add_composed_components=True)
@@ -89,6 +97,7 @@ def test_power_load_serialization_uses_device_base(tmp_path):
     )
     restored = parser.run().system.get_component(PowerLoad, "load")
     assert restored.active_power.to("MW").magnitude == pytest.approx(20.0)
+    assert restored.base_power.to("MVA").magnitude == pytest.approx(40.0)
     assert restored.reactive_power == pytest.approx(10.0)
     assert restored.max_active_power.to("MW").magnitude == pytest.approx(30.0)
     assert restored.max_reactive_power.to("MW").magnitude == pytest.approx(12.0)
