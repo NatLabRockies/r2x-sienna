@@ -632,6 +632,21 @@ class SiennaParser(Plugin[SiennaConfig]):
             from r2x_sienna.upgrader.data_upgrader import _repair_deterministic_metadata_periods
 
             _repair_deterministic_metadata_periods(conn)
+            # Pipeline serialization backs up the system database, including supplemental associations.
+            columns = [
+                row[1]
+                for row in self.system._con.execute("PRAGMA table_info(time_series_associations)")
+                if row[1] != "id"
+            ]
+            column_names = ", ".join(f'"{column}"' for column in columns)
+            placeholders = ", ".join("?" for _ in columns)
+            with self.system._con:
+                self.system._con.executemany(
+                    f"INSERT INTO time_series_associations ({column_names}) VALUES ({placeholders})",
+                    conn.execute(f"SELECT {column_names} FROM time_series_associations"),
+                )
+            conn.close()
+            conn = self.system._con
             metadata_store = TimeSeriesMetadataStore(con=conn, initialize=False)
             conn.commit()
             self._clear_hydro_reservoir_scaling_multipliers(conn)
@@ -641,8 +656,9 @@ class SiennaParser(Plugin[SiennaConfig]):
             self._filter_hydro_reservoir_max_active_power()
             logger.info("HDF5 time series loaded in {:.2f}s", time.perf_counter() - t0)
 
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.error("Failed to load time series data: {}", e)
+            raise
 
     def _filter_hydro_reservoir_max_active_power(self) -> None:
         """Remove unsupported max_active_power series from hydro reservoirs."""
