@@ -39,25 +39,28 @@ from r2x_sienna.models import (
     Transformer3W,
 )
 from r2x_sienna.serialization import serialize_component_to_psy, serialize_value
-from r2x_sienna.units import ActivePower, ApparentPower
+from r2x_sienna.units import ActivePower, ApparentPower, ReactivePower
 
 
 @pytest.mark.parametrize(
-    ("power_unit", "power_value", "base_unit", "base_value"),
+    ("power_unit", "power_value", "reactive_unit", "reactive_value", "base_unit", "base_value"),
     [
-        ("MW", 20.0, "MVA", 40.0),
-        ("kW", 20_000.0, "kVA", 40_000.0),
-        ("kW", 20_000.0, "VA", 40_000_000.0),
+        ("MW", 20.0, "MVAr", 10.0, "MVA", 40.0),
+        ("kW", 20_000.0, "kVAr", 10_000.0, "kVA", 40_000.0),
+        ("kW", 20_000.0, "var", 10_000_000.0, "VA", 40_000_000.0),
     ],
 )
-def test_power_load_serialization_uses_device_base(tmp_path, power_unit, power_value, base_unit, base_value):
+@pytest.mark.parametrize("skip_validation", [False, True])
+def test_power_load_serialization_uses_device_base(
+    tmp_path, power_unit, power_value, reactive_unit, reactive_value, base_unit, base_value, skip_validation
+):
     load = PowerLoad(
         name="load",
         bus=ACBus.example(),
         active_power=ActivePower(power_value, power_unit),
-        reactive_power=10.0,
+        reactive_power=ReactivePower(reactive_value, reactive_unit),
         max_active_power=ActivePower(power_value * 1.5, power_unit),
-        max_reactive_power=ActivePower(12.0, "MW"),
+        max_reactive_power=ReactivePower(reactive_value * 1.2, reactive_unit),
         base_power=ApparentPower(base_value, base_unit),
     )
 
@@ -92,15 +95,18 @@ def test_power_load_serialization_uses_device_base(tmp_path, power_unit, power_v
 
     parser = SiennaParser.from_context(
         PluginContext(
-            config=SiennaConfig(json_path=str(output), model_year=2023), store=DataStore(path=tmp_path)
+            config=SiennaConfig(json_path=str(output), model_year=2023, skip_validation=skip_validation),
+            store=DataStore(path=tmp_path),
         )
     )
     restored = parser.run().system.get_component(PowerLoad, "load")
     assert restored.active_power.to("MW").magnitude == pytest.approx(20.0)
     assert restored.base_power.to("MVA").magnitude == pytest.approx(40.0)
-    assert restored.reactive_power == pytest.approx(10.0)
+    assert isinstance(restored.reactive_power, ReactivePower)
+    assert restored.reactive_power.to("MVAr").magnitude == pytest.approx(10.0)
     assert restored.max_active_power.to("MW").magnitude == pytest.approx(30.0)
-    assert restored.max_reactive_power.to("MW").magnitude == pytest.approx(12.0)
+    assert isinstance(restored.max_reactive_power, ReactivePower)
+    assert restored.max_reactive_power.to("MVAr").magnitude == pytest.approx(12.0)
     assert parser.system.get_time_series(restored, "max_active_power").data.tolist() == pytest.approx(
         [0.25, 0.5]
     )
