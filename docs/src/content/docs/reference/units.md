@@ -11,8 +11,9 @@ Python. PowerSystems JSON stores those fields on the load's device base: the
 parser multiplies raw per-unit values by `base_power` and the exporter divides
 physical values by it. Parsed values remain unit-bearing physical quantities
 even when validation is skipped. A missing load base uses the configured
-system base. Time-series scaling multipliers are separate from these scalar
-values.
+system base. A bare numeric load base is interpreted as MVA; unit-bearing base
+values are preserved and converted to MVA for serialization. Time-series
+scaling multipliers are separate from these scalar values.
 
 ## Available Quantity Types
 

@@ -3,7 +3,7 @@
 from typing import Annotated
 
 from infrasys.value_curves import InputOutputCurve, LinearCurve
-from pydantic import Field, NonNegativeFloat
+from pydantic import Field, NonNegativeFloat, field_validator
 from r2x_core import Unit
 
 from r2x_sienna.models.core import DynamicInjection, StaticInjection
@@ -186,6 +186,13 @@ class PowerLoad(StaticLoad):
         ),
     ] = None
     conformity: LoadConformity = Field(default=LoadConformity.UNDEFINED, validation_alias="comformity")
+
+    @field_validator("base_power", mode="before")
+    @classmethod
+    def _numeric_base_power_is_mva(cls, value: object) -> object:
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            return ApparentPower(value, "MVA")
+        return value
 
     @classmethod
     def example(cls) -> "PowerLoad":

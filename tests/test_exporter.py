@@ -48,6 +48,7 @@ from r2x_sienna.units import ActivePower, ApparentPower, ReactivePower
         ("MW", 20.0, "MVAr", 10.0, "MVA", 40.0),
         ("kW", 20_000.0, "kVAr", 10_000.0, "kVA", 40_000.0),
         ("kW", 20_000.0, "var", 10_000_000.0, "VA", 40_000_000.0),
+        (None, 20.0, None, 10.0, None, 40.0),
     ],
 )
 @pytest.mark.parametrize("skip_validation", [False, True])
@@ -57,11 +58,17 @@ def test_power_load_serialization_uses_device_base(
     load = PowerLoad(
         name="load",
         bus=ACBus.example(),
-        active_power=ActivePower(power_value, power_unit),
-        reactive_power=ReactivePower(reactive_value, reactive_unit),
-        max_active_power=ActivePower(power_value * 1.5, power_unit),
-        max_reactive_power=ReactivePower(reactive_value * 1.2, reactive_unit),
-        base_power=ApparentPower(base_value, base_unit),
+        active_power=ActivePower(power_value, power_unit) if power_unit is not None else power_value,
+        reactive_power=ReactivePower(reactive_value, reactive_unit)
+        if reactive_unit is not None
+        else reactive_value,
+        max_active_power=ActivePower(power_value * 1.5, power_unit)
+        if power_unit is not None
+        else power_value * 1.5,
+        max_reactive_power=ReactivePower(reactive_value * 1.2, reactive_unit)
+        if reactive_unit is not None
+        else reactive_value * 1.2,
+        base_power=ApparentPower(base_value, base_unit) if base_unit is not None else base_value,
     )
 
     system = System(name="load", auto_add_composed_components=True)
