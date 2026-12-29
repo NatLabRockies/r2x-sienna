@@ -4,6 +4,7 @@ from infrasys.base_quantity import BaseQuantity, ureg
 from pint import Quantity
 
 ureg.define("usd = []")
+ureg.define("var = volt_ampere = VAr")
 
 
 class Distance(BaseQuantity):
@@ -24,6 +25,10 @@ class Angle(BaseQuantity):
 
 class ActivePower(BaseQuantity):
     __base_unit__ = "megawatt"
+
+
+class ReactivePower(BaseQuantity):
+    __base_unit__ = "megavar"
 
 
 class ApparentPower(BaseQuantity):

@@ -250,8 +250,10 @@ def _serialize_field_value(component: Component, field: str) -> Any:
     if isinstance(component, PowerLoad) and isinstance(value, Quantity):
         if field == "base_power":
             value = value.to("MVA")
-        elif field in ("active_power", "reactive_power", "max_active_power", "max_reactive_power"):
+        elif field in ("active_power", "max_active_power"):
             value = value.to("MW")
+        elif field in ("reactive_power", "max_reactive_power"):
+            value = value.to("Mvar")
     return serialize_value(value, field)
 
 

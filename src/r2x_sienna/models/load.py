@@ -11,7 +11,7 @@ from r2x_sienna.models.costs import LoadCost, MarketBidCost
 from r2x_sienna.models.enums import FACTSOperationModes, LoadConformity, MotorLoadTechnology
 from r2x_sienna.models.named_tuples import Complex, MinMax
 from r2x_sienna.models.topology import ACBus, Bus, DCBus
-from r2x_sienna.units import ActivePower, ApparentPower
+from r2x_sienna.units import ActivePower, ApparentPower, ReactivePower
 
 
 class ElectricLoad(StaticInjection):
@@ -166,13 +166,17 @@ class PowerLoad(StaticLoad):
         | None
     ) = None
     reactive_power: (
-        Annotated[float, Field(ge=0, description="Reactive Power of Load at the bus in MW.")] | None
+        Annotated[ReactivePower, Field(ge=0, description="Reactive power demand at the bus (MVAr).")] | None
     ) = None
     max_active_power: Annotated[ActivePower, Field(ge=0, description="Max Load at the bus in MW.")] | None = (
         None
     )
     max_reactive_power: (
-        Annotated[ActivePower, Field(ge=0, description=" Initial steady-state reactive power demand.")] | None
+        Annotated[
+            ReactivePower,
+            Field(ge=0, description="Maximum reactive power demand at the bus (MVAr)."),
+        ]
+        | None
     ) = None
     base_power: Annotated[
         ApparentPower | None,
@@ -190,9 +194,9 @@ class PowerLoad(StaticLoad):
             bus=ACBus.example(),
             conformity=LoadConformity.CONFORMING,
             active_power=ActivePower(1000, "MW"),
-            reactive_power=0.0,
+            reactive_power=ReactivePower(0, "Mvar"),
             max_active_power=ActivePower(1000, "MW"),
-            max_reactive_power=ActivePower(0, "MW"),
+            max_reactive_power=ReactivePower(0, "Mvar"),
             base_power=ApparentPower(1000, "MVA"),
         )
 
