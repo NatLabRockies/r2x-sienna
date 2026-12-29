@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.2](https://github.com/NatLabRockies/r2x-sienna/compare/v0.5.1...v0.5.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* include power load on system translation for z2n workflows ([#58](https://github.com/NatLabRockies/r2x-sienna/issues/58)) ([23e4e7d](https://github.com/NatLabRockies/r2x-sienna/commit/23e4e7dc205ea57c5ec21af141e0255a366c7b26))
+* normalize time series resolution metadata during export ([#54](https://github.com/NatLabRockies/r2x-sienna/issues/54)) ([13296ad](https://github.com/NatLabRockies/r2x-sienna/commit/13296ad9f7eef50b1bc0212d7dc4e3f91698e685))
+
 ## [0.5.1](https://github.com/NatLabRockies/r2x-sienna/compare/v0.5.0...v0.5.1) (2026-11-26)
 
 
