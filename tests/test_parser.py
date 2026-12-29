@@ -4,7 +4,9 @@ These tests verify basic parser instantiation and configuration using
 a minimal test data set.
 """
 
+import json
 import shutil
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
@@ -16,9 +18,10 @@ from infrasys import Deterministic, SingleTimeSeries
 from infrasys.exceptions import ISNotStored
 from r2x_core import DataStore, PluginContext, System
 
-from r2x_sienna.models import HydroReservoir, PowerLoad, Source
+from r2x_sienna.exporter import SiennaExporter
+from r2x_sienna.models import HydroReservoir, PowerLoad, RenewableDispatch, Source
 from r2x_sienna.parser import SiennaParser
-from r2x_sienna.plugin_config import SiennaConfig
+from r2x_sienna.plugin_config import SiennaConfig, SiennaExporterConfig
 
 
 @pytest.fixture
@@ -281,6 +284,92 @@ def test_parser_derives_hydro_budget_timestamp_or_requires_one(mock_data_store: 
     parser._ensure_hydro_dispatch_budget_time_series()
 
     assert system.get_time_series(hydro, "hydro_budget").initial_timestamp == timestamp
+
+
+@pytest.mark.parametrize("use_bytes", [False, True])
+def test_parser_preserves_profiles_through_pipeline_serialization(
+    infrasys_test_system: System, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, use_bytes: bool
+):
+    case_path = tmp_path / "case"
+    case_path.mkdir()
+    source_path = case_path / "test_system.json"
+    exporter = SiennaExporter()
+    exporter.ctx = PluginContext(
+        config=SiennaExporterConfig(output_path=str(source_path)),
+        system=infrasys_test_system,
+        store=DataStore(path=case_path),
+    )
+    assert exporter.on_export().is_ok()
+    parser = SiennaParser.from_context(
+        PluginContext(
+            config=SiennaConfig(model_year=2029, json_path=str(source_path)),
+            store=DataStore(path=case_path),
+        )
+    )
+    system = parser.run().system
+    assert system is not None
+    profiles = []
+    for component_type in (PowerLoad, RenewableDispatch):
+        owner = next(
+            component
+            for component in system.get_components(component_type)
+            if system.list_time_series_keys(component, name="max_active_power")
+        )
+        [key] = system.list_time_series_keys(owner, name="max_active_power")
+        profiles.append((owner, system.get_time_series_by_key(owner, key)))
+
+    attribute_uuids = {attribute.uuid for attribute in system._supplemental_attr_mgr.iter_all()}
+    if use_bytes:
+        monkeypatch.setattr("r2x_core.system.get_r2x_cache_path", lambda: tmp_path)
+        serialized = system.to_json_bytes()
+        metadata = json.loads(serialized)
+        restored = System.from_json(serialized)
+    else:
+        output_path = tmp_path / "parsed.json"
+        system.to_json(output_path)
+        metadata = json.loads(output_path.read_text())
+        restored = System.from_json(output_path)
+
+    database_path = Path(metadata["time_series"]["directory"]) / System.DB_FILENAME
+    if not database_path.is_absolute():
+        database_path = tmp_path / database_path
+    with sqlite3.connect(database_path) as connection:
+        for owner, _ in profiles:
+            assert (
+                connection.execute(
+                    "SELECT COUNT(*) FROM time_series_associations WHERE owner_uuid = ? AND name = ?",
+                    (str(owner.uuid), "max_active_power"),
+                ).fetchone()[0]
+                == 1
+            )
+
+    for owner, profile in profiles:
+        restored_owner = restored.get_component(type(owner), owner.name)
+        [key] = restored.list_time_series_keys(restored_owner, name="max_active_power")
+        restored_profile = restored.get_time_series_by_key(restored_owner, key)
+        np.testing.assert_array_equal(restored_profile.data, profile.data)
+        assert restored_profile.initial_timestamp == profile.initial_timestamp
+        assert restored_profile.resolution == profile.resolution
+    assert {attribute.uuid for attribute in restored._supplemental_attr_mgr.iter_all()} == attribute_uuids
+
+
+def test_parser_fails_when_existing_time_series_file_is_corrupt(data_folder: Path, tmp_path: Path):
+    case_path = tmp_path / "case"
+    shutil.copytree(data_folder / "2area-5bus-system", case_path)
+    (case_path / "test_system_time_series_storage.h5").write_bytes(b"invalid HDF5")
+    parser = SiennaParser.from_context(
+        PluginContext(
+            config=SiennaConfig(model_year=2029, json_path=str(case_path / "test_system.json")),
+            store=DataStore(path=case_path),
+        )
+    )
+    assert isinstance(parser, SiennaParser)
+    parser.on_prepare()
+
+    result = parser.on_build()
+
+    assert result.is_err()
+    assert "file signature not found" in str(result.err())
 
 
 def test_parser_builds_without_missing_time_series_file(data_folder: Path, tmp_path: Path, caplog):

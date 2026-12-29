@@ -1,6 +1,7 @@
 import atexit
 import copy
 import json
+import math
 import shutil
 import sqlite3
 import tempfile
@@ -36,7 +37,9 @@ from rust_ok import Err, Ok, Result
 
 from r2x_sienna.models.enums import ReserveDirection, ReserveType
 from r2x_sienna.models.generators import HydroDispatch, HydroReservoir
+from r2x_sienna.models.load import PowerLoad
 from r2x_sienna.models.services import VariableReserve
+from r2x_sienna.units import ActivePower, ApparentPower, ReactivePower
 
 from .plugin_config import SiennaConfig
 from .upgrader.data_upgrader import run_sienna_upgrades
@@ -451,6 +454,21 @@ class SiennaParser(Plugin[SiennaConfig]):
             for field_name, value in values.items()
             if field_name in component_type.model_fields and value is not None
         }
+        if component_type is PowerLoad:
+            base_power = valid_values.get("base_power", self.system.base_power)
+            if hasattr(base_power, "to"):
+                base_power = base_power.to("MVA").magnitude
+            if not isinstance(base_power, int | float) or not math.isfinite(base_power) or base_power <= 0:
+                raise ValueError(f"PowerLoad {component_name!r} has invalid base power {base_power!r}")
+            valid_values["base_power"] = ApparentPower(base_power, "MVA")
+            for field in ("active_power", "max_active_power"):
+                value = valid_values.get(field)
+                if isinstance(value, int | float):
+                    valid_values[field] = ActivePower(value * base_power, "MW")
+            for field in ("reactive_power", "max_reactive_power"):
+                value = valid_values.get(field)
+                if isinstance(value, int | float):
+                    valid_values[field] = ReactivePower(value * base_power, "Mvar")
         if not self.skip_validation and issubclass(component_type, HasUnits):
             for field_name, spec in component_type.unit_specs.items():
                 value = valid_values.get(field_name)
@@ -619,6 +637,21 @@ class SiennaParser(Plugin[SiennaConfig]):
             from r2x_sienna.upgrader.data_upgrader import _repair_deterministic_metadata_periods
 
             _repair_deterministic_metadata_periods(conn)
+            # Pipeline serialization backs up the system database, including supplemental associations.
+            columns = [
+                row[1]
+                for row in self.system._con.execute("PRAGMA table_info(time_series_associations)")
+                if row[1] != "id"
+            ]
+            column_names = ", ".join(f'"{column}"' for column in columns)
+            placeholders = ", ".join("?" for _ in columns)
+            with self.system._con:
+                self.system._con.executemany(
+                    f"INSERT INTO time_series_associations ({column_names}) VALUES ({placeholders})",
+                    conn.execute(f"SELECT {column_names} FROM time_series_associations"),
+                )
+            conn.close()
+            conn = self.system._con
             metadata_store = TimeSeriesMetadataStore(con=conn, initialize=False)
             conn.commit()
             self._clear_hydro_reservoir_scaling_multipliers(conn)
@@ -628,8 +661,9 @@ class SiennaParser(Plugin[SiennaConfig]):
             self._filter_hydro_reservoir_max_active_power()
             logger.info("HDF5 time series loaded in {:.2f}s", time.perf_counter() - t0)
 
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.error("Failed to load time series data: {}", e)
+            raise
 
     def _filter_hydro_reservoir_max_active_power(self) -> None:
         """Remove unsupported max_active_power series from hydro reservoirs."""

@@ -24,7 +24,7 @@ Bus names: ['nodeC2', 'nodeA', 'nodeC', 'nodeD2', 'nodeE', 'nodeB', 'nodeE2', 'n
 ...     values = load.model_dump(exclude={"internal"})
 ...     assert values["name"] == "Load-nodeD2"
 ...     assert values["bus"]["number"] == 9
-...     assert load.active_power.to("megawatt").magnitude == 4.0
+...     assert load.active_power.to("megawatt").magnitude == 400.0
 ...     print("Active power (MW):", float(load.active_power.to("megawatt").magnitude))
 ...     series_list = sys.list_time_series(load)
 ...     print("Matching single series:", len(series_list))
@@ -33,7 +33,7 @@ Bus names: ['nodeC2', 'nodeA', 'nodeC', 'nodeD2', 'nodeE', 'nodeB', 'nodeE2', 'n
 ...         print(series.data[:3])
 ...
 Name: Load-nodeD2
-Active power (MW): 4.0
+Active power (MW): 400.0
 Matching single series: 0
 ```
 
@@ -41,7 +41,7 @@ Matching single series: 0
 r2x read outputs/system.zip --zip --exec inspect_details.py
 ```
 
-The fixture has ten ACBus instances. The observed first load is `Load-nodeD2`, with `active_power` of `4.0 megawatt`; its default single-series query returns zero. That empty query does not establish that all HDF5 storage is empty. Review actual load values, units, timestamps and profile names rather than assuming that a successful export proves a study is valid.
+The fixture has ten ACBus instances. The observed first load is `Load-nodeD2`, with `active_power` of `4.0` on the `100 MVA` system base (`400 megawatt`); its default single-series query returns zero. That empty query does not establish that all HDF5 storage is empty. Review actual load values, units, timestamps and profile names rather than assuming that a successful export proves a study is valid.
 `list_time_series` queries single time series by default. An empty result means
 no matching series is attached to that component, not that every series in the
 system is absent. Other time-series types need their corresponding API argument.

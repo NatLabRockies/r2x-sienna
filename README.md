@@ -30,6 +30,11 @@ r2x list r2x-sienna
 
 Confirm `sienna-parser` and `sienna-exporter` are discovered, then follow the [round-trip tutorial](https://natlabrockies.github.io/r2x-sienna/tutorials/round-trip/).
 
+The parser loads the JSON's companion HDF5 time-series associations into the
+system database so profiles remain attached when passed to subsequent pipeline
+steps. A missing companion file is reported as a warning; failures to load an
+existing file fail the parser instead of silently producing a system without profiles.
+
 ## Documentation
 
 - [Getting started](https://natlabrockies.github.io/r2x-sienna/getting-started/installation/): installation, environment setup, and first-use checks.
